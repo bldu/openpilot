@@ -1,3 +1,5 @@
+import os
+import select
 import sys
 import termios
 import time
@@ -45,9 +47,11 @@ def getch() -> str:
     mode[LFLAG] &= ~(ECHO | ICANON | IEXTEN)
     mode[CC][VMIN] = 1
     mode[CC][VTIME] = 0
-    termios.tcsetattr(STDIN_FD, termios.TCSAFLUSH, mode)
+    termios.tcsetattr(STDIN_FD, termios.TCSANOW, mode)
 
-    ch = sys.stdin.read(1)
+    # Wait for input explicitly since the tty may be shared with non-blocking stdout.
+    select.select([STDIN_FD], [], [])
+    ch = os.read(STDIN_FD, 1).decode(errors="ignore")
   finally:
     termios.tcsetattr(STDIN_FD, termios.TCSADRAIN, old_settings)
   return ch
@@ -60,7 +64,9 @@ def keyboard_poll_thread(q: 'Queue[QueueMessage]'):
 
   while True:
     c = getch()
-    if c == '1':
+    if not c:
+      break
+    elif c == '1':
       q.put(control_cmd_gen("cruise_up"))
     elif c == '2':
       q.put(control_cmd_gen("cruise_down"))

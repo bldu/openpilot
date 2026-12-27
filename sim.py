@@ -25,6 +25,10 @@ def run_bridge():
   if "--lead-start" in sys.argv:
     os.environ["METADRIVE_LEAD_START"] = "1"
   worker = bridge.run(queue)
+  if sys.stdin.isatty():
+    import threading
+    from openpilot.tools.sim.lib.keyboard_ctrl import keyboard_poll_thread
+    threading.Thread(target=keyboard_poll_thread, args=(queue,), daemon=True).start()
   signal.signal(signal.SIGTERM, lambda *_: queue.put(control_cmd_gen("quit")))
   deadline = time.monotonic() + 90
   while worker.is_alive() and not bridge.started.value:
@@ -110,6 +114,8 @@ def main():
       while True:
         for name, proc in zip(("manager", "MetaDrive"), processes):
           if proc.poll() is not None:
+            if name == "MetaDrive" and proc.returncode == 0:
+              return 0
             print(f"{name} exited early with status {proc.returncode}", file=sys.stderr)
             return 1
         if args.duration and time.monotonic() - start >= args.duration:
