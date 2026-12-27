@@ -1,4 +1,6 @@
 import math
+import os
+import sys
 import time
 import numpy as np
 
@@ -23,7 +25,42 @@ C3_HPR = Vec3(0, 0,0)
 metadrive_simulation_state = namedtuple("metadrive_simulation_state", ["running", "done", "done_info"])
 metadrive_vehicle_state = namedtuple("metadrive_vehicle_state", ["velocity", "position", "bearing", "steering_angle"])
 
+def patch_macos_shaders():
+  # MetaDrive requests a core OpenGL context on macOS, but ships legacy GLSL calls.
+  import re
+  from pathlib import Path
+  from tempfile import TemporaryDirectory
+  from metadrive.engine.asset_loader import AssetLoader
+  from metadrive.third_party import simplepbr
+
+  load_shader = simplepbr._load_shader_str
+
+  def load_core_shader(name, defines=None):
+    source = load_shader(name, defines)
+    return source.replace("texture2D(", "texture(") if defines and "USE_330" in defines else source
+
+  simplepbr._load_shader_str = load_core_shader
+  asset_path = AssetLoader.file_path
+  shader_dir = TemporaryDirectory()
+  terrain = Path(asset_path("../shaders", "terrain.frag.glsl")).read_text()
+  # The minimal simulator assets omit road and grass normal maps.
+  terrain = re.sub(r"get_normal\(diffuse, (?:road|grass)_normal,[^;]+\)", "terrain_normal", terrain)
+  (Path(shader_dir.name) / "terrain.frag.glsl").write_text(terrain.replace("texture2D(", "texture("))
+
+  def core_asset_path(*parts, **kwargs):
+    if parts == ("../shaders", "terrain.frag.glsl"):
+      return str(Path(shader_dir.name) / parts[1])
+    if parts in (("../shaders", "skybox_mac.vert.glsl"), ("../shaders", "skybox_mac.frag.glsl")):
+      return asset_path("../shaders", parts[1].replace("skybox_mac", "skybox"), **kwargs)
+    return asset_path(*parts, **kwargs)
+
+  AssetLoader.file_path = staticmethod(core_asset_path)
+
+
 def apply_metadrive_patches(arrive_dest_done=True):
+  if sys.platform == "darwin":
+    patch_macos_shaders()
+
   # By default, metadrive won't try to use cuda images unless it's used as a sensor for vehicles, so patch that in
   def add_image_sensor_patched(self, name: str, cls, args):
     if self.global_config["image_on_cuda"]:# and name == self.global_config["vehicle_config"]["image_source"]:
@@ -66,8 +103,16 @@ def metadrive_process(dual_camera: bool, config: dict, camera_array, wide_camera
     lane_idx = lane_info[2] if lane_info is not None else None
     return lane_idx, on_lane
 
+  lead = None
+
   def reset():
+    nonlocal lead
+    if lead is not None:
+      lead.anchor.removeNode()
     env.reset()
+    if os.getenv("METADRIVE_LEAD_START") == "1":
+      from openpilot.tools.sim.bridge.metadrive.lead_start import LeadStart
+      lead = LeadStart(env)
     env.vehicle.config["max_speed_km_h"] = 1000
     lane_idx_prev, _ = get_current_lane_info(env.vehicle)
 
@@ -125,6 +170,8 @@ def metadrive_process(dual_camera: bool, config: dict, camera_array, wide_camera
       start_time = time.monotonic()
 
     if rk.frame % 5 == 0:
+      if lead is not None:
+        lead.update(is_engaged)
       _, _, terminated, _, _ = env.step(vc)
       timeout = True if start_time is not None and time.monotonic() - start_time >= test_duration else False
       lane_idx_curr, on_lane = get_current_lane_info(env.vehicle)
