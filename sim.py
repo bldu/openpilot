@@ -22,8 +22,6 @@ def run_bridge():
   bridge = MetaDriveBridge(dual_camera=False, high_quality=False)
   bridge.should_render = False
 
-  if "--lead-start" in sys.argv:
-    os.environ["METADRIVE_LEAD_START"] = "1"
   worker = bridge.run(queue)
   if sys.stdin.isatty():
     import threading
@@ -68,12 +66,18 @@ def main():
   parser = argparse.ArgumentParser(description=__doc__)
   modes = parser.add_mutually_exclusive_group()
   modes.add_argument("--ui", action="store_true", help="Show only the openpilot UI (MetaDrive stays offscreen)")
-  parser.add_argument("--lead-start", action="store_true", help="Start behind a stopped visual lead that pulls away after engagement")
+  scenarios = parser.add_mutually_exclusive_group()
+  scenarios.add_argument("--scenario", choices=("follow", "emergency-brake", "stop-go", "cut-in", "cut-out", "s-curve"),
+                        help="Driving scenario (default: follow)")
+  scenarios.add_argument("--lead-start", action=argparse.BooleanOptionalAction,
+                         help="Start behind a stopped lead vehicle that pulls away after engagement (default: enabled)")
   modes.add_argument("--longitudinal", action="store_true", help="Run only the longitudinal control tests")
   parser.add_argument("--duration", type=int, help="Stop after this many seconds, including startup (default: run until interrupted)")
   args = parser.parse_args()
-  if args.lead_start and args.longitudinal:
-    parser.error("--lead-start requires the full simulator")
+  if (args.lead_start is not None or args.scenario) and args.longitudinal:
+    parser.error("Driving scenarios require the full simulator")
+  if args.lead_start is None:
+    args.lead_start = not args.longitudinal
   if args.duration is not None and (args.duration <= 0 or args.longitudinal):
     parser.error("--duration requires a positive integer and cannot be used with --longitudinal")
 
@@ -102,15 +106,15 @@ def main():
   with OpenpilotPrefix():
     try:
       mode = "with UI" if args.ui else "headless"
-      print(f"Starting simulation {mode}. Press Ctrl+C to stop.", flush=True)
+      scenario = (args.scenario or "follow") if args.lead_start else "empty"
+      print(f"Starting simulation {mode}: {scenario}. Press Ctrl+C to stop.", flush=True)
       start = time.monotonic()
       processes.append(subprocess.Popen(["bash", "-e", "openpilot/tools/sim/launch_openpilot.sh"], start_new_session=True))
       command = [sys.executable, __file__, "--bridge-worker"]
       if args.lead_start:
         from openpilot.cereal import messaging
         sm = messaging.SubMaster(["carState", "selfdriveState", "radarState", "modelV2", "longitudinalPlan", "carControl"])
-        command.append("--lead-start")
-      processes.append(subprocess.Popen(command, start_new_session=True))
+      processes.append(subprocess.Popen(command, start_new_session=True, env={**os.environ, "METADRIVE_SCENARIO": scenario}))
       while True:
         for name, proc in zip(("manager", "MetaDrive"), processes):
           if proc.poll() is not None:

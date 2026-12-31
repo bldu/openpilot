@@ -96,6 +96,12 @@ def metadrive_process(dual_camera: bool, config: dict, camera_array, wide_camera
     assert wide_camera_array is not None
     wide_road_image = np.frombuffer(wide_camera_array.get_obj(), dtype=np.uint8).reshape((H, W, 3))
 
+  scenario = os.getenv("METADRIVE_SCENARIO", "empty")
+  if scenario == "s-curve":
+    from openpilot.tools.sim.bridge.metadrive.metadrive_bridge import curve_block, straight_block
+    config["map_config"]["exit_length"] = 25
+    config["map_config"]["config"] = [None, {**curve_block(85, 22, 0), "length": 8},
+                                      {**curve_block(85, 22, 1), "length": 8}, straight_block(120)]
   env = MetaDriveEnv(config)
 
   def get_current_lane_info(vehicle):
@@ -108,11 +114,11 @@ def metadrive_process(dual_camera: bool, config: dict, camera_array, wide_camera
   def reset():
     nonlocal lead
     if lead is not None:
-      lead.anchor.removeNode()
+      lead.close()
     env.reset()
-    if os.getenv("METADRIVE_LEAD_START") == "1":
+    if scenario != "empty":
       from openpilot.tools.sim.bridge.metadrive.lead_start import LeadStart
-      lead = LeadStart(env)
+      lead = LeadStart(env, scenario)
     env.vehicle.config["max_speed_km_h"] = 1000
     lane_idx_prev, _ = get_current_lane_info(env.vehicle)
 
@@ -173,8 +179,13 @@ def metadrive_process(dual_camera: bool, config: dict, camera_array, wide_camera
       if lead is not None:
         lead.update(is_engaged)
       _, _, terminated, _, _ = env.step(vc)
+      if lead is not None:
+        lead.check_contacts()
       timeout = True if start_time is not None and time.monotonic() - start_time >= test_duration else False
       lane_idx_curr, on_lane = get_current_lane_info(env.vehicle)
+      if lead is not None and lead.frame and lead.frame % 20 == 0:
+        print(f"Road: x={env.vehicle.position[0]:.1f} y={env.vehicle.position[1]:.1f} "
+              f"heading={math.degrees(env.vehicle.heading_theta):.1f} lane={lane_idx_curr} on_lane={on_lane}", flush=True)
       out_of_lane = lane_idx_curr != lane_idx_prev or not on_lane
       lane_idx_prev = lane_idx_curr
 
@@ -199,3 +210,6 @@ def metadrive_process(dual_camera: bool, config: dict, camera_array, wide_camera
       image_lock.release()
 
     rk.keep_time()
+
+  if lead is not None:
+    lead.close()
