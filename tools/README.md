@@ -32,6 +32,42 @@ source .venv/bin/activate
 scons -u
 ```
 
+## Local simulation
+
+After building this fork, run the commands below from the repository root with the virtual environment active.
+The two tools run independently. Install the optional dependency for the tool you want to use.
+
+### Driving scenarios with MetaDrive
+
+[`sim.py`](../sim.py) starts openpilot and MetaDrive together. The default scenario starts behind a stopped vehicle that pulls away after engagement.
+
+```bash
+uv pip install 'metadrive-simulator @ git+https://github.com/commaai/metadrive.git@minimal'
+python sim.py                              # Headless, follow scenario
+python sim.py --ui --scenario stop-go      # Show the openpilot UI
+python sim.py --scenario cut-in --duration 60
+```
+
+Run one scenario at a time. After `Simulation bridge ready`, press `1` in the terminal to engage, `3` to cancel, or `r` to reset.
+Press Ctrl+C to stop. The duration includes startup time. Use `python sim.py --help` for all scenarios and options.
+
+### Driver monitoring with a Mac webcam
+
+[`dms_webcam.py`](../openpilot/tools/dms_webcam.py) uses OpenCV for webcam capture and preview.
+It runs openpilot's image warp and driver monitoring model on Metal through tinygrad, then applies the driver monitoring policy in demo mode.
+
+```bash
+uv pip install opencv-python
+python -m openpilot.tools.dms_webcam
+```
+
+Allow camera access when macOS prompts you. If the program exits during authorization, run it again.
+The default camera index is 0. Append `--camera 1` to try another camera.
+
+Center your face in the preview and watch the face, blink, sleep and phone probabilities, awareness and alert level.
+With the preview focused, press `r` to reset the policy or `q` to quit.
+The demo approximates the cabin camera view and simulates vehicle state, so alert timing and detection can differ from an in-car run.
+
 ## WSL on Windows
 
 [Windows Subsystem for Linux (WSL)](https://docs.microsoft.com/en-us/windows/wsl/about) should provide a similar experience to native Linux. [WSL 2](https://docs.microsoft.com/en-us/windows/wsl/compare-versions) specifically has been reported by several users to be a seamless experience.

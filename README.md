@@ -70,6 +70,7 @@ openpilot is developed by [comma](https://comma.ai/) and by users like you. We w
 * Join the [community Discord](https://discord.comma.ai)
 * Check out [the contributing docs](docs/CONTRIBUTING.md)
 * Check out the [openpilot tools](tools/)
+* Run [MetaDrive scenarios or the Mac webcam DMS demo](tools/README.md#local-simulation)
 * Code documentation lives at [docs.comma.ai](https://docs.comma.ai)
 * Information about running openpilot lives on the [community wiki](https://github.com/commaai/openpilot/wiki)
 
